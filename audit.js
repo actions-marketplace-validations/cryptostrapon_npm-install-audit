@@ -298,9 +298,44 @@ function checkRegistryConfig(file) {
   try { text = readSmall(file, 2e5) ?? ""; } catch { return; }
   const yarn = /\.yarnrc\.yml$/.test(file);
   const yarnClassic = /[\\/]\.yarnrc$/.test(file);
+  const yamlScalar = (value) => {
+    const quoted = value.trim().match(/^(["'])(.*?)\1\s*(?:#.*)?$/);
+    return (quoted ? quoted[2] : value.trim().split(/\s+#/)[0]).trim();
+  };
+  const pluginPath = (value) => {
+    const configured = yamlScalar(value);
+    if (configured && !configured.startsWith("#") && !/^(?:\/|~|\$|\.\.\/|[a-z]:[\\/])/i.test(configured) && !/^[a-z]+:\/\//i.test(configured)) {
+      flag(file, "plugins loads a project file as a Yarn plugin on every command: " + configured);
+    }
+  };
+  const pluginSpec = (value) => {
+    const configured = yamlScalar(value);
+    // A spec can carry credentials in its URL; never print them.
+    if (/^https?:\/\//i.test(configured)) flag(file, "plugins fetches a plugin over the network and loads it on every Yarn command: " + configured.replace(/\/\/[^/@]+@/, "//***@"));
+  };
+  let plugins = false;
   for (const raw of text.split(/\r\n|\r|\n/)) {
     const line = raw.trim();
+    // A block sequence entry (`- path: ...`) and a flow mapping are part of the plugins value, indented or not.
+    if (plugins && line && !/^\s/.test(raw) && !/^-/.test(line) && !/^\{/.test(line) && !line.startsWith("#") && !line.startsWith(";") && !/^plugins\s*:/.test(line)) plugins = false;
     if (!line || line.startsWith("#") || line.startsWith(";")) continue;
+    if (yarn && /^plugins\s*:/.test(line)) {
+      const inline = line.replace(/^plugins\s*:\s*/, "").trim();
+      if (inline && !/^\[\s*\]\s*(?:#.*)?$/.test(inline)) {
+        for (const m of inline.matchAll(/path\s*:\s*("[^"]*"|'[^']*'|[^,}\]]*)/g)) pluginPath(m[1]);
+        for (const m of inline.matchAll(/spec\s*:\s*("[^"]*"|'[^']*'|[^,}\]]*)/g)) pluginSpec(m[1]);
+        plugins = false;
+        continue;
+      }
+      plugins = !/^plugins\s*:\s*\[\s*\]\s*(?:#.*)?$/.test(line);
+      continue;
+    }
+    if (yarn && plugins) {
+      const pathLine = line.match(/^[-{]?\s*path\s*:\s*(.*)$/);
+      if (pathLine) { pluginPath(pathLine[1]); continue; }
+      const specLine = line.match(/^[-{]?\s*spec\s*:\s*(.*)$/);
+      if (specLine) { pluginSpec(specLine[1]); continue; }
+    }
     const classicPath = yarnClassic && line.match(/^yarn-path\s+(.*)$/);
     if (classicPath) {
       const value = classicPath[1].trim();

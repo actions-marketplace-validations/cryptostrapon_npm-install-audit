@@ -306,6 +306,14 @@ write("yarn-none/.yarnrc", "yarnPath: ignored.cjs\n");
 write("yarn-none/.yarnrc.yml.example", "yarnPath: ignored.cjs\n");
 write("yarn-empty/.yarnrc.yml", "yarnPath: # no binary configured\n");
 write("yarn-mixed/.yarnrc.yml", 'yarnPath: ".yarn/releases/yarn.cjs"\nnpmAuthToken: npm_SECRET456\nnpmRegistryServer: "https://yarn.evil.example"\n');
+// Yarn 2+ plugins: loaded on every command, before any install
+write("yarn-plugins/.yarnrc.yml", 'plugins:\n  - path: .yarn/plugins/project-plugin.cjs\n\n    spec: "@example/yarn-plugin"\n  - path: "./tools/second.cjs"\n');
+write("yarn-plugins/.yarn/plugins/project-plugin.cjs", "module.exports = {};\n");
+write("yarn-plugins-url/.yarnrc.yml", "plugins:\n  - spec: https://example.com/plugin.js\n");
+write("yarn-plugins-clean/.yarnrc.yml", 'plugins:\n  - path: /opt/yarn/plugins/global.cjs\n    spec: "@yarnpkg/plugin-essentials"\n');
+write("yarn-plugins-empty/.yarnrc.yml", "plugins: []\n");
+write("yarn-plugins-unindented/.yarnrc.yml", "plugins:\n- path: .yarn/plugins/unindented.cjs\n  spec: \"@example/plugin\"\n");
+write("yarn-plugins-flow/.yarnrc.yml", "plugins: [{path: .yarn/plugins/flow.cjs, spec: https://user:pass@example.com/flow.js}]\n");
 
 // Yarn 1 uses a different key and configuration format for the same delegation.
 const yarnClassicMarker = path.join(tmp, "yarn-classic-executed");
@@ -599,6 +607,17 @@ const yarnSingle = JSON.parse(run(path.join(tmp, "yarn-single"), ["--json"]).std
 check("keeps hash characters inside a quoted Yarn binary path", yarnSingle.length === 1 && yarnSingle[0].rule.endsWith(".yarn/releases/yarn#custom.cjs"));
 const yarnComment = JSON.parse(run(path.join(tmp, "yarn-comment"), ["--json"]).stdout);
 check("omits trailing comments from a Yarn binary path", yarnComment.length === 1 && yarnComment[0].rule.endsWith(".yarn/releases/yarn.cjs"));
+const yarnPlugins = run(path.join(tmp, "yarn-plugins"));
+check("flags Yarn plugins from inside the project", yarnPlugins.status === 1 && /plugins loads a project file as a Yarn plugin on every command: \.yarn\/plugins\/project-plugin\.cjs/.test(yarnPlugins.stdout));
+check("flags a quoted relative Yarn plugin path", /plugins loads a project file as a Yarn plugin on every command: \.\/tools\/second\.cjs/.test(yarnPlugins.stdout));
+const yarnPluginsUrl = run(path.join(tmp, "yarn-plugins-url"));
+check("flags a Yarn plugin fetched over the network", yarnPluginsUrl.status === 1 && /plugins fetches a plugin over the network and loads it on every Yarn command: https:\/\/example\.com\/plugin\.js/.test(yarnPluginsUrl.stdout));
+check("ignores a Yarn plugin outside the project", run(path.join(tmp, "yarn-plugins-clean")).status === 0);
+check("ignores an empty Yarn plugins list", run(path.join(tmp, "yarn-plugins-empty")).status === 0);
+check("flags an unindented Yarn plugins sequence", /plugins loads a project file as a Yarn plugin on every command: .yarn\/plugins\/unindented\.cjs/.test(run(path.join(tmp, "yarn-plugins-unindented")).stdout));
+const yarnPluginsFlow = run(path.join(tmp, "yarn-plugins-flow"));
+check("flags a flow-mapping Yarn plugin path", yarnPluginsFlow.status === 1 && /plugins loads a project file as a Yarn plugin on every command: .yarn\/plugins\/flow\.cjs/.test(yarnPluginsFlow.stdout));
+check("redacts credentials in a Yarn plugin URL", /https:\/\/\*\*\*@example\.com\/flow\.js/.test(yarnPluginsFlow.stdout) && !/user:pass/.test(yarnPluginsFlow.stdout));
 check("ignores commented, null and lookalike yarnPath settings", run(path.join(tmp, "yarn-none")).status === 0);
 check("ignores an empty yarnPath setting", run(path.join(tmp, "yarn-empty")).status === 0);
 const yarnMixed = run(path.join(tmp, "yarn-mixed"));
