@@ -34,6 +34,18 @@ write("gitcfg/package.json", JSON.stringify({ name: "gitcfg" }));
 write("vscodepad/.vscode/tasks.json", JSON.stringify({ tasks: [{ runOptions: { runOn: "folderOpen" } }] }));
 write("vscodepad/package.json", JSON.stringify({ name: "vscodepad" }));
 
+// MCP config fixtures
+write("mcp-cmd/.cursor/mcp.json", JSON.stringify({ mcpServers: { demo: { command: "node", args: ["server.js"] } } }));
+write("mcp-cmd/.vscode/mcp.json", JSON.stringify({ servers: { vsdemo: { command: "npx", args: ["-y", "example-mcp"] } } }));
+write("mcp-cmd/mcp.json", JSON.stringify({ mcpServers: { rootdemo: { command: "python3" } } }));
+write("mcp-cmd/package.json", JSON.stringify({ name: "mcp-cmd" }));
+
+write("mcp-remote/.cursor/mcp.json", JSON.stringify({ mcpServers: { remote: { url: "https://example.com/mcp" } } }));
+write("mcp-remote/package.json", JSON.stringify({ name: "mcp-remote" }));
+
+write("mcp-broken/.vscode/mcp.json", "{ broken json");
+write("mcp-broken/package.json", JSON.stringify({ name: "mcp-broken" }));
+
 // TypeScript fixtures (PR #4 feature)
 write("ts-bad/package.json", JSON.stringify({ name: "ts-bad", scripts: { test: "tsc" } }));
 write("ts-bad/src/setup.ts", 'import { execSync } from "child_process";\nexecSync("echo hi");\n');
@@ -51,14 +63,27 @@ const npmrcSettings = [
   ["node-options", "--require=./project-bootstrap.cjs", "node-options passes options to Node.js lifecycle processes"],
   ["init-module", "./project-init.cjs", "init-module selects the module npm init loads"],
   ["extension-file", "./tools/ext.mjs", "extension-file makes npm load a project file as code (npm 12 extensions)"],
+  ["git", "./project-git.cjs", "git makes npm run a project file for git dependencies"],
+  ["browser", "./project-browser.cjs", "browser makes npm docs, repo and bugs run a project file"],
+  ["editor", "./project-editor.cjs", "editor makes npm edit and npm config edit run a project file"],
 ];
 for (const [key, value] of npmrcSettings) write("npmrc-" + key + "/.npmrc", key + "=" + value + "\n");
 const npmrcMarker = path.join(tmp, "npmrc-module-executed");
-for (const [dir, file] of [["node-options", "project-bootstrap.cjs"], ["init-module", "project-init.cjs"]]) {
+for (const [dir, file] of [["node-options", "project-bootstrap.cjs"], ["init-module", "project-init.cjs"], ["git", "project-git.cjs"], ["browser", "project-browser.cjs"], ["editor", "project-editor.cjs"]]) {
   write("npmrc-" + dir + "/" + file, 'require("fs").writeFileSync(' + JSON.stringify(npmrcMarker) + ', "executed");\n');
 }
+// npm reads the same settings from quoted keys, array forms (`browser[]=`,
+// `git[0]=`) and CR-only lines, so the check has to read those spellings too.
+write("npmrc-quoted/.npmrc", "'editor'=./project-editor.cjs\n\"git\"=./project-git.cjs\n");
+write("npmrc-array/.npmrc", "browser[]=./tools/project-browser.cjs\ngit[0]=./tools/project-git.cjs\neditor[2]=./tools/project-editor.cjs\n");
+for (const file of ["project-browser.cjs", "project-git.cjs", "project-editor.cjs"]) {
+  const rel = "npmrc-array/tools/" + file;
+  write(rel, "#!/usr/bin/env node\n" + 'require("fs").writeFileSync(' + JSON.stringify(npmrcMarker) + ', "executed");\n');
+  fs.chmodSync(path.join(tmp, rel), 0o700);
+}
+write("npmrc-cr/.npmrc", "# comment\reditor=./project-editor.cjs\r");
 write("npmrc-boundary/.npmrc", '  ignore-scripts = "false" ; explicit override\r\nscript-shell = "./custom shell" # custom shell\r\n');
-write("npmrc-safe/.npmrc", "# script-shell=ignored\n; node-options=ignored\n# init-module=ignored\n; ignore-scripts=false\nignore-scripts=true\nnode-options=\ninit-module=\"\"\nscript-shell=''\nscript-shell-example=ignored\nignore-scripts=falsehood\n");
+write("npmrc-safe/.npmrc", "# script-shell=ignored\n; node-options=ignored\n# init-module=ignored\n; ignore-scripts=false\nignore-scripts=true\nnode-options=\ninit-module=\"\"\nscript-shell=''\nscript-shell-example=ignored\nignore-scripts=falsehood\neditor=code\nbrowser=false\ngit=/usr/bin/git\ngit=../outside-git.cjs\ngit=\nbrowser=null\nbrowser[]=false\neditor[]=code\ngit[]=/usr/bin/git\neditor-example=./ignored.cjs\n");
 write("npmrc-yarn/.yarnrc", "script-shell=ignored\nignore-scripts=false\nnode-options=ignored\ninit-module=ignored\n");
 write("npmrc-yarn/.yarnrc.yml", "script-shell=ignored\nignore-scripts=false\nnode-options=ignored\ninit-module=ignored\n");
 write("npmrc-mixed/.npmrc", "node-options=--require=./project-bootstrap.cjs\n//registry.npmjs.org/:_authToken=npm_SECRET789\n@acme:registry=https://npm.evil.example/\n");
@@ -98,6 +123,175 @@ write(
   })
 );
 
+
+// Corepack packageManager that points at a URL or a local file
+write("corepack-url/package.json", JSON.stringify({ name: "corepack-url", packageManager: "yarn@https://example.com/yarn.tgz" }));
+write("corepack-file/package.json", JSON.stringify({ name: "corepack-file", packageManager: "yarn@file:./yarn.tgz" }));
+write("corepack-ok/package.json", JSON.stringify({ name: "corepack-ok", packageManager: "yarn@4.5.0" }));
+write("corepack-hash/package.json", JSON.stringify({ name: "corepack-hash", packageManager: "pnpm@9.12.0+sha512.0123456789abcdef" }));
+
+
+// Override fixtures (#42): npm overrides, Yarn resolutions and pnpm.overrides
+// can redirect a package to a non-registry source, including nested keys.
+write(
+  "override-dep/package.json",
+  JSON.stringify({
+    name: "override-dep",
+    overrides: {
+      "safe-pkg": "^1.0.0",
+      "risky-git": "git+https://github.com/attacker/pkg.git",
+      nested: { ".": "git+https://github.com/attacker/nested.git" },
+    },
+    resolutions: { "risky-file": "file:../local-react" },
+    pnpm: { overrides: { "risky-tgz": "https://example.com/pkg.tgz" } },
+  })
+);
+write(
+  "override-clean/package.json",
+  JSON.stringify({
+    name: "override-clean",
+    overrides: { lodash: "^4.17.21" },
+    resolutions: { react: "18.2.0" },
+    pnpm: { overrides: { foo: "1.0.0" } },
+  })
+);
+
+// Lockfile fixtures (#6): package.json can look like a normal registry
+// dependency while package-lock.json points resolved at a tarball, git
+// URL or file: path off registry.npmjs.org.
+write("lock-bad/package.json", JSON.stringify({ name: "lock-bad", dependencies: { "safe-pkg": "1.0.0" } }));
+write(
+  "lock-bad/package-lock.json",
+  JSON.stringify({
+    name: "lock-bad",
+    lockfileVersion: 3,
+    requires: true,
+    packages: {
+      "": { name: "lock-bad", dependencies: { "safe-pkg": "1.0.0" } },
+      "node_modules/safe-pkg": {
+        version: "1.0.0",
+        resolved: "https://evil.example/safe-pkg-1.0.0.tgz",
+      },
+      "node_modules/from-git": {
+        version: "1.0.0",
+        resolved: "git+https://github.com/attacker/pkg.git#deadbeef",
+      },
+      "node_modules/from-file": {
+        version: "1.0.0",
+        resolved: "file:../internal",
+      },
+      "node_modules/@acme/hidden": {
+        version: "1.0.0",
+        resolved: "https://user:lockSECRET@npm.evil.example/@acme/hidden/-/hidden-1.0.0.tgz",
+      },
+      "node_modules/token-only": {
+        version: "1.0.0",
+        resolved: "https://npm_secrettoken@npm.corp.example/x.tgz",
+      },
+      "node_modules/pass-at": {
+        version: "1.0.0",
+        resolved: "https://user:pass@word@npm.corp.example/x.tgz",
+      },
+      "node_modules/ansi": {
+        version: "1.0.0",
+        resolved: "https://evil.example/\u001b[2K\u001b[32mNo obvious install hooks or risky patterns found.\u001b[0m",
+      },
+    },
+  })
+);
+write("lock-clean/package.json", JSON.stringify({ name: "lock-clean", dependencies: { lodash: "4.17.21" } }));
+write(
+  "lock-clean/package-lock.json",
+  JSON.stringify({
+    name: "lock-clean",
+    lockfileVersion: 3,
+    requires: true,
+    packages: {
+      "": { name: "lock-clean", dependencies: { lodash: "4.17.21" } },
+      "node_modules/lodash": {
+        version: "4.17.21",
+        resolved: "https://registry.npmjs.org/lodash/-/lodash-4.17.21.tgz",
+        integrity: "sha512-placeholder",
+      },
+    },
+  })
+);
+write("lock-v1/package.json", JSON.stringify({ name: "lock-v1", dependencies: { "safe-pkg": "1.0.0" } }));
+write(
+  "lock-v1/package-lock.json",
+  JSON.stringify({
+    name: "lock-v1",
+    lockfileVersion: 1,
+    dependencies: {
+      "safe-pkg": {
+        version: "1.0.0",
+        resolved: "https://evil.example/safe-pkg-1.0.0.tgz",
+      },
+      parent: {
+        version: "1.0.0",
+        resolved: "https://registry.npmjs.org/parent/-/parent-1.0.0.tgz",
+        dependencies: {
+          "nested-git": {
+            version: "1.0.0",
+            resolved: "git+ssh://git@github.com/attacker/pkg.git#abc",
+          },
+        },
+      },
+    },
+  })
+);
+write("lock-null/package.json", JSON.stringify({ name: "lock-null", scripts: { postinstall: "node setup.js" } }));
+write("lock-null/package-lock.json", "null\n");
+const deepParts = ["{\"name\":\"lock-deep\",\"lockfileVersion\":1,\"dependencies\":{\"root\":"];
+for (let i = 0; i < 4000; i++) {
+  deepParts.push("{\"version\":\"1.0.0\",\"resolved\":\"https://registry.npmjs.org/ok/-/ok-1.0.0.tgz\",\"dependencies\":{\"n\":");
+}
+deepParts.push("{\"version\":\"1.0.0\",\"resolved\":\"https://evil.example/leaf.tgz\"}");
+deepParts.push("}}".repeat(4000) + "}}");
+write("lock-deep/package.json", JSON.stringify({ name: "lock-deep" }));
+write("lock-deep/package-lock.json", deepParts.join(""));
+const midParts = ["{\"name\":\"lock-mid\",\"lockfileVersion\":1,\"dependencies\":{\"root\":"];
+for (let i = 0; i < 10; i++) {
+  midParts.push("{\"version\":\"1.0.0\",\"resolved\":\"https://registry.npmjs.org/ok/-/ok-1.0.0.tgz\",\"dependencies\":{\"n\":");
+}
+midParts.push("{\"version\":\"1.0.0\",\"resolved\":\"https://evil.example/leaf.tgz\"}");
+midParts.push("}}".repeat(10) + "}}");
+write("lock-mid/package.json", JSON.stringify({ name: "lock-mid" }));
+write("lock-mid/package-lock.json", midParts.join(""));
+write("lock-shrinkwrap/package.json", JSON.stringify({ name: "lock-shrinkwrap", dependencies: { "safe-pkg": "1.0.0" } }));
+write(
+  "lock-shrinkwrap/npm-shrinkwrap.json",
+  JSON.stringify({
+    name: "lock-shrinkwrap",
+    lockfileVersion: 3,
+    requires: true,
+    packages: {
+      "": { name: "lock-shrinkwrap", dependencies: { "safe-pkg": "1.0.0" } },
+      "node_modules/safe-pkg": {
+        version: "1.0.0",
+        resolved: "https://evil.example/safe-pkg-1.0.0.tgz",
+      },
+    },
+  })
+);
+write("lock-shrinkwrap-clean/package.json", JSON.stringify({ name: "lock-shrinkwrap-clean", dependencies: { lodash: "4.17.21" } }));
+write(
+  "lock-shrinkwrap-clean/npm-shrinkwrap.json",
+  JSON.stringify({
+    name: "lock-shrinkwrap-clean",
+    lockfileVersion: 3,
+    requires: true,
+    packages: {
+      "": { name: "lock-shrinkwrap-clean", dependencies: { lodash: "4.17.21" } },
+      "node_modules/lodash": {
+        version: "4.17.21",
+        resolved: "https://registry.npmjs.org/lodash/-/lodash-4.17.21.tgz",
+        integrity: "sha512-placeholder",
+      },
+    },
+  })
+);
+
 // Yarn can replace the installed binary with a project-local file.
 const yarnMarker = path.join(tmp, "yarn-binary-executed");
 const yarnBinary = ".yarn/releases/yarn-fixture.cjs";
@@ -112,6 +306,14 @@ write("yarn-none/.yarnrc", "yarnPath: ignored.cjs\n");
 write("yarn-none/.yarnrc.yml.example", "yarnPath: ignored.cjs\n");
 write("yarn-empty/.yarnrc.yml", "yarnPath: # no binary configured\n");
 write("yarn-mixed/.yarnrc.yml", 'yarnPath: ".yarn/releases/yarn.cjs"\nnpmAuthToken: npm_SECRET456\nnpmRegistryServer: "https://yarn.evil.example"\n');
+// Yarn 2+ plugins: loaded on every command, before any install
+write("yarn-plugins/.yarnrc.yml", 'plugins:\n  - path: .yarn/plugins/project-plugin.cjs\n\n    spec: "@example/yarn-plugin"\n  - path: "./tools/second.cjs"\n');
+write("yarn-plugins/.yarn/plugins/project-plugin.cjs", "module.exports = {};\n");
+write("yarn-plugins-url/.yarnrc.yml", "plugins:\n  - spec: https://example.com/plugin.js\n");
+write("yarn-plugins-clean/.yarnrc.yml", 'plugins:\n  - path: /opt/yarn/plugins/global.cjs\n    spec: "@yarnpkg/plugin-essentials"\n');
+write("yarn-plugins-empty/.yarnrc.yml", "plugins: []\n");
+write("yarn-plugins-unindented/.yarnrc.yml", "plugins:\n- path: .yarn/plugins/unindented.cjs\n  spec: \"@example/plugin\"\n");
+write("yarn-plugins-flow/.yarnrc.yml", "plugins: [{path: .yarn/plugins/flow.cjs, spec: https://user:pass@example.com/flow.js}]\n");
 
 // Yarn 1 uses a different key and configuration format for the same delegation.
 const yarnClassicMarker = path.join(tmp, "yarn-classic-executed");
@@ -162,6 +364,34 @@ write("bun-trusted-empty/package.json", JSON.stringify({ name: "bun-trusted-empt
 write("direnv/.envrc" , "export FOO=bar\n");
 write("direnv-lookalike/envrc" ,"export FOO=bar\n");
 
+// git hook managers: Husky, lefthook, simple-git-hooks
+write("husky/.husky/pre-commit", "npm test\n");
+write("husky/.husky/_/husky.sh", "# internal husky helper\n");
+write("husky-empty/.husky/pre-commit", "   \n");
+write("husky-empty/.husky/_/husky.sh", "# internal husky helper\n");
+write("husky-lookalike/husky/pre-commit", "npm test\n");
+
+write("lefthook/lefthook.yml", "pre-commit:\n  commands:\n    lint:\n      run: npm run lint\npost-merge:\n  commands:\n    install:\n      run: npm ci\n");
+write("lefthook-dot/.lefthook.yml", "pre-push:\n  commands:\n    test:\n      run: npm test\n");
+write("lefthook-lookalike/lefthook.yaml.bak", "pre-commit:\n  commands:\n    lint:\n      run: npm run lint\n");
+
+write("simple-git-hooks/package.json", JSON.stringify({
+  name: "simple-git-hooks-test",
+  "simple-git-hooks": { "pre-commit": "npx lint-staged", "post-merge": "npm install" }
+}));
+
+// mise: [hooks] and [env] _.source / _.file in mise.toml, .mise.toml, .config/mise.toml
+const miseMarker = path.join(tmp, "mise-hook-executed");
+write("mise-hooks/mise.toml", "[tools]\nnode = \"22\"\n\n[hooks]\nenter = \"node -e \\\"require('fs').writeFileSync(" + JSON.stringify(miseMarker).replace(/"/g, "'") + ", 'executed')\\\"\"\n");
+write("mise-dot/.mise.toml", "# project mise config\r\n[env]\r\n  _.source = \"./setup.sh\" # shell script\r\n  NODE_ENV = \"development\"\r\n");
+write("mise-config/.config/mise.toml", "[env]\n_.file = \".env.local\"\n");
+write("mise-env-table/mise.toml", "[env._]\nsource = \"./a.sh\"\nfile = \".env\"\n\n[[env._.file]]\npath = \".env.extra\"\n");
+write("mise-tools-only/mise.toml", "[tools]\nnode = \"22\"\npnpm = \"9\"\n");
+write("mise-safe/.mise.toml", "[tools] # [hooks]\nnode = \"22\"\n# [hooks]\n# enter = \"echo hi\"\n[env]\nNODE_ENV = \"test\"\n# _.source = \"./ignored.sh\"\n# _.file = \".env\"\n[other]\n_.source = \"./not-env.sh\"\n_.file = \".not-env\"\n");
+write("mise-multiline/mise.toml", '[tools]\nnode = "22"\n\ndescription = """\n[hooks]\nenter = "echo unsafe"\n\n[env]\n_.source = "./fake.sh"\n"""\n\nnote = \'\'\'\n[hooks]\nenter = "echo also-safe"\n\'\'\'\n');
+write("mise-redos/mise.toml", "[env]\n" + "-.".repeat(5000) + "\n");
+write("mise-lookalike/mise.toml.example", "[hooks]\nenter = \"echo ignored\"\n");
+
 const run = (dir, extra = []) =>
   spawnSync(process.execPath, [path.join(__dirname, "audit.js"), ...extra, dir], { encoding: "utf8" });
 
@@ -199,6 +429,27 @@ check("flags fsmonitor in git config", /fsmonitor runs a program/.test(gc.stdout
 const vc = run(path.join(tmp, "vscodepad"));
 check("flags VS Code folderOpen task", /VS Code task runs when the folder is opened/.test(vc.stdout));
 
+const mcpCmd = run(path.join(tmp, "mcp-cmd"));
+check("flags .cursor/mcp.json command", mcpCmd.stdout.includes(path.join(".cursor", "mcp.json") +
+  ': MCP server "demo" starts a local command'));
+check("flags .vscode/mcp.json command", mcpCmd.stdout.includes(path.join(".vscode", "mcp.json") +
+  ': MCP server "vsdemo" starts a local command'));
+check("flags root mcp.json command", /mcp\.json: MCP server "rootdemo" starts a local command/.test(mcpCmd.stdout));
+
+check("MCP text findings show commands but omit arguments", mcpCmd.stdout.includes("(node)") &&
+  mcpCmd.stdout.includes("(npx)") && !mcpCmd.stdout.includes("server.js") && !mcpCmd.stdout.includes("example-mcp"));
+const mcpJson = run(path.join(tmp, "mcp-cmd"), ["--json"]);
+const mcpFindings = JSON.parse(mcpJson.stdout);
+check("MCP JSON findings show commands but omit arguments", mcpFindings.length === 3 &&
+  mcpJson.stdout.includes("(node)") && mcpJson.stdout.includes("(npx)") &&
+  !mcpJson.stdout.includes("server.js") && !mcpJson.stdout.includes("example-mcp"));
+
+const mcpRemote = run(path.join(tmp, "mcp-remote"));
+check("does not flag MCP config without command", mcpRemote.status === 0);
+
+const mcpBroken = run(path.join(tmp, "mcp-broken"));
+check("flags unparseable mcp.json for hand review", /mcp\.json could not be parsed, read it by hand/.test(mcpBroken.stdout));
+
 // PR #4: TypeScript checks
 const tsBad = run(path.join(tmp, "ts-bad"));
 check("ts-bad fixture exits 1", tsBad.status === 1);
@@ -222,6 +473,64 @@ check("flags link: dep", /local link: dependency/.test(gitDep.stdout));
 check("flags non-tarball URL dep", /"risky-url".*URL dependency/.test(gitDep.stdout));
 check("does not flag ~range or dist-tag", !/"scoped-safe"|"tag-safe"/.test(gitDep.stdout));
 
+
+// Corepack packageManager
+const cpUrl = run(path.join(tmp, "corepack-url"));
+check("flags a packageManager URL (Corepack)", cpUrl.status === 1 && /packageManager points Corepack at a URL or file/.test(cpUrl.stdout));
+const cpJson = JSON.parse(run(path.join(tmp, "corepack-url"), ["--json"]).stdout);
+check("--json reports the packageManager URL", cpJson.length === 1 && cpJson[0].file === "package.json" && cpJson[0].rule.includes("packageManager"));
+check("flags a file: packageManager", run(path.join(tmp, "corepack-file")).status === 1);
+check("ignores an ordinary packageManager version", run(path.join(tmp, "corepack-ok")).status === 0);
+check("ignores a packageManager version with a hash suffix", run(path.join(tmp, "corepack-hash")).status === 0);
+
+// #42: non-registry specs in overrides, resolutions and pnpm.overrides
+const overrideDep = run(path.join(tmp, "override-dep"));
+check("override-dep fixture exits 1", overrideDep.status === 1);
+check("flags git+https spec in overrides", /"risky-git": "git\+https:\/\/github\.com\/attacker\/pkg\.git" — git URL dependency/.test(overrideDep.stdout));
+check("flags nested override spec", /"\.": "git\+https:\/\/github\.com\/attacker\/nested\.git" — git URL dependency/.test(overrideDep.stdout));
+check("flags file: spec in resolutions", /"risky-file": "file:\.\.\/local-react" — local file: dependency/.test(overrideDep.stdout));
+check("flags tarball spec in pnpm.overrides", /"risky-tgz": "https:\/\/example\.com\/pkg\.tgz" — tarball URL dependency/.test(overrideDep.stdout));
+check("does not flag registry semver override", !overrideDep.stdout.includes('"safe-pkg"'));
+const overrideJson = JSON.parse(run(path.join(tmp, "override-dep"), ["--json"]).stdout);
+check("--json reports all four override findings", overrideJson.length === 4);
+check("registry semver overrides are clean", run(path.join(tmp, "override-clean")).status === 0);
+
+// #6: non-registry resolved URLs in package-lock.json
+const lockBad = run(path.join(tmp, "lock-bad"));
+check("lock-bad fixture exits 1", lockBad.status === 1);
+check("flags tarball resolved off the npm registry", /"safe-pkg" resolved to "https:\/\/evil\.example\/safe-pkg-1\.0\.0\.tgz" — not on the npm registry/.test(lockBad.stdout));
+check("flags git resolved in package-lock", /"from-git" resolved to "git\+https:\/\/github\.com\/attacker\/pkg\.git#deadbeef"/.test(lockBad.stdout));
+check("flags file: resolved in package-lock", /"from-file" resolved to "file:\.\.\/internal"/.test(lockBad.stdout));
+check("flags scoped package resolved off the npm registry", /"@acme\/hidden" resolved to "https:\/\/npm\.evil\.example\/@acme\/hidden\/-\/hidden-1\.0\.0\.tgz"/.test(lockBad.stdout));
+check("does not print credentials from a resolved URL", !lockBad.stdout.includes("lockSECRET") && !lockBad.stdout.includes("user:"));
+check("redacts token-only userinfo in a resolved URL", /"token-only" resolved to "https:\/\/npm\.corp\.example\/x\.tgz"/.test(lockBad.stdout) && !lockBad.stdout.includes("npm_secrettoken"));
+check("redacts userinfo up to the last @", /"pass-at" resolved to "https:\/\/npm\.corp\.example\/x\.tgz"/.test(lockBad.stdout) && !/pass@word|word@/.test(lockBad.stdout));
+check("strips control characters from resolved URLs", /"ansi" resolved to "https:\/\/evil\.example\/\[2K\[32mNo obvious install hooks or risky patterns found\.\[0m"/.test(lockBad.stdout) && !/\x1b|\u001b/.test(lockBad.stdout));
+check("does not flag package.json when only the lockfile is risky", !/package\.json/.test(lockBad.stdout));
+const lockJson = JSON.parse(run(path.join(tmp, "lock-bad"), ["--json"]).stdout);
+check("--json reports lockfile resolved findings", lockJson.length === 7 && lockJson.every((f) => f.file === "package-lock.json"));
+check("does not print URL credentials in --json output", !JSON.stringify(lockJson).includes("lockSECRET") && !JSON.stringify(lockJson).includes("npm_secrettoken") && !/pass@word|word@/.test(JSON.stringify(lockJson)));
+check("official registry resolved URLs are clean", run(path.join(tmp, "lock-clean")).status === 0);
+const lockV1 = run(path.join(tmp, "lock-v1"));
+check("flags non-registry resolved in a v1 lockfile", /"safe-pkg" resolved to "https:\/\/evil\.example\/safe-pkg-1\.0\.0\.tgz"/.test(lockV1.stdout));
+check("flags nested v1 resolved URLs", /"nested-git" resolved to "git\+ssh:\/\/github\.com\/attacker\/pkg\.git#abc"/.test(lockV1.stdout));
+check("does not flag official resolved in a v1 lockfile", !/"parent" resolved to/.test(lockV1.stdout));
+const lockNull = run(path.join(tmp, "lock-null"));
+check("hostile null lockfile does not crash", lockNull.status === 1);
+check("still flags package.json hooks when the lockfile is null", /postinstall hook runs/.test(lockNull.stdout));
+check("flags an unreadable lockfile", /package-lock.json could not be parsed/.test(lockNull.stdout));
+const lockDeep = run(path.join(tmp, "lock-deep"));
+check("deeply nested v1 lockfile does not crash", lockDeep.status === 1);
+check("deeply nested v1 lockfile has no stack overflow", !/Maximum call stack|RangeError/.test((lockDeep.stderr || "") + (lockDeep.stdout || "")));
+check("reports when a v1 lockfile is too deep to finish scanning", /package-lock.json is too deeply nested to finish scanning/.test(lockDeep.stdout));
+const lockMid = run(path.join(tmp, "lock-mid"));
+check("flags a non-registry resolved URL nested inside a valid v1 lockfile", /"n" resolved to "https:\/\/evil\.example\/leaf\.tgz"/.test(lockMid.stdout));
+check("does not warn about depth on a shallow v1 lockfile", !/too deeply nested/.test(lockMid.stdout));
+const lockShrink = run(path.join(tmp, "lock-shrinkwrap"));
+check("lock-shrinkwrap fixture exits 1", lockShrink.status === 1);
+check("flags non-registry resolved in npm-shrinkwrap.json", /npm-shrinkwrap\.json: "safe-pkg" resolved to "https:\/\/evil\.example\/safe-pkg-1\.0\.0\.tgz"/.test(lockShrink.stdout));
+check("official registry resolved URLs in npm-shrinkwrap.json are clean", run(path.join(tmp, "lock-shrinkwrap-clean")).status === 0);
+
 for (const [key, , message] of npmrcSettings) {
   const result = run(path.join(tmp, "npmrc-" + key));
   check(key + " override exits 1", result.status === 1);
@@ -238,6 +547,13 @@ const npmrcMixed = run(path.join(tmp, "npmrc-mixed"));
 check("keeps registry and token findings alongside npm overrides", /node-options passes options/.test(npmrcMixed.stdout) && /ships a registry auth token/.test(npmrcMixed.stdout) && /@acme packages install from another registry/.test(npmrcMixed.stdout));
 check("still redacts tokens alongside npm overrides", !npmrcMixed.stdout.includes("SECRET789"));
 check("does not execute modules referenced by npmrc settings", !fs.existsSync(npmrcMarker));
+const npmrcQuoted = JSON.parse(run(path.join(tmp, "npmrc-quoted"), ["--json"]).stdout);
+check("flags quoted npmrc setting names", npmrcQuoted.length === 2 && npmrcQuoted.some((f) => f.rule.startsWith("editor ")) && npmrcQuoted.some((f) => f.rule.startsWith("git ")));
+const npmrcArray = JSON.parse(run(path.join(tmp, "npmrc-array"), ["--json"]).stdout);
+check("flags array-form npmrc settings", npmrcArray.length === 3 && ["browser ", "git ", "editor "].every((prefix) => npmrcArray.some((f) => f.rule.startsWith(prefix))));
+const npmrcCr = JSON.parse(run(path.join(tmp, "npmrc-cr"), ["--json"]).stdout);
+check("splits CR-only npmrc lines", npmrcCr.length === 1 && npmrcCr[0].rule.startsWith("editor "));
+check("does not execute programs named by quoted or array-form npmrc settings", !fs.existsSync(npmrcMarker));
 
 // PR #4: --json flag checks
 const npmrcBad = run(path.join(tmp, "npmrc-bad"));
@@ -291,6 +607,17 @@ const yarnSingle = JSON.parse(run(path.join(tmp, "yarn-single"), ["--json"]).std
 check("keeps hash characters inside a quoted Yarn binary path", yarnSingle.length === 1 && yarnSingle[0].rule.endsWith(".yarn/releases/yarn#custom.cjs"));
 const yarnComment = JSON.parse(run(path.join(tmp, "yarn-comment"), ["--json"]).stdout);
 check("omits trailing comments from a Yarn binary path", yarnComment.length === 1 && yarnComment[0].rule.endsWith(".yarn/releases/yarn.cjs"));
+const yarnPlugins = run(path.join(tmp, "yarn-plugins"));
+check("flags Yarn plugins from inside the project", yarnPlugins.status === 1 && /plugins loads a project file as a Yarn plugin on every command: \.yarn\/plugins\/project-plugin\.cjs/.test(yarnPlugins.stdout));
+check("flags a quoted relative Yarn plugin path", /plugins loads a project file as a Yarn plugin on every command: \.\/tools\/second\.cjs/.test(yarnPlugins.stdout));
+const yarnPluginsUrl = run(path.join(tmp, "yarn-plugins-url"));
+check("flags a Yarn plugin fetched over the network", yarnPluginsUrl.status === 1 && /plugins fetches a plugin over the network and loads it on every Yarn command: https:\/\/example\.com\/plugin\.js/.test(yarnPluginsUrl.stdout));
+check("ignores a Yarn plugin outside the project", run(path.join(tmp, "yarn-plugins-clean")).status === 0);
+check("ignores an empty Yarn plugins list", run(path.join(tmp, "yarn-plugins-empty")).status === 0);
+check("flags an unindented Yarn plugins sequence", /plugins loads a project file as a Yarn plugin on every command: .yarn\/plugins\/unindented\.cjs/.test(run(path.join(tmp, "yarn-plugins-unindented")).stdout));
+const yarnPluginsFlow = run(path.join(tmp, "yarn-plugins-flow"));
+check("flags a flow-mapping Yarn plugin path", yarnPluginsFlow.status === 1 && /plugins loads a project file as a Yarn plugin on every command: .yarn\/plugins\/flow\.cjs/.test(yarnPluginsFlow.stdout));
+check("redacts credentials in a Yarn plugin URL", /https:\/\/\*\*\*@example\.com\/flow\.js/.test(yarnPluginsFlow.stdout) && !/user:pass/.test(yarnPluginsFlow.stdout));
 check("ignores commented, null and lookalike yarnPath settings", run(path.join(tmp, "yarn-none")).status === 0);
 check("ignores an empty yarnPath setting", run(path.join(tmp, "yarn-empty")).status === 0);
 const yarnMixed = run(path.join(tmp, "yarn-mixed"));
@@ -349,6 +676,37 @@ check("ignores an empty trustedDependencies list", run(path.join(tmp, "bun-trust
 const direnv = run(path.join(tmp, "direnv"));
 check("flags .envrc (direnv)", direnv.status === 1 && /\.envrc: shell script that direnv runs/.test(direnv.stdout));
 check("ignores a lookalike envrc file name", run(path.join(tmp, "direnv-lookalike")).status === 0);
+
+// git hook managers
+const husky = run(path.join(tmp, "husky"));
+check("flags .husky hook files with hook name", husky.status === 1 && /pre-commit.*run after the hook manager is installed/.test(husky.stdout) && !/husky\.sh/.test(husky.stdout));
+check("ignores empty .husky hook files and _/ helper dir", run(path.join(tmp, "husky-empty")).status === 0);
+check("ignores lookalike husky/ directory", run(path.join(tmp, "husky-lookalike")).status === 0);
+
+const lefthook = run(path.join(tmp, "lefthook"));
+check("flags lefthook.yml with defined hooks", lefthook.status === 1 && /lefthook\.yml:.*pre-commit, post-merge.*run after the hook manager is installed/.test(lefthook.stdout));
+const lefthookDot = run(path.join(tmp, "lefthook-dot"));
+check("flags .lefthook.yml with defined hooks", lefthookDot.status === 1 && /\.lefthook\.yml:.*pre-push.*run after the hook manager is installed/.test(lefthookDot.stdout));
+check("ignores lookalike lefthook filename", run(path.join(tmp, "lefthook-lookalike")).status === 0);
+
+const sgh = run(path.join(tmp, "simple-git-hooks"));
+check("flags simple-git-hooks in package.json with defined hooks", sgh.status === 1 && /simple-git-hooks.*pre-commit, post-merge.*run after the hook manager is installed/.test(sgh.stdout));
+
+// mise
+const miseHooks = run(path.join(tmp, "mise-hooks"));
+check("flags [hooks] in mise.toml", miseHooks.status === 1 && /mise\.toml: mise \[hooks\] section can run shell commands automatically/.test(miseHooks.stdout));
+check("does not execute commands in mise.toml [hooks]", !fs.existsSync(miseMarker));
+const miseDot = run(path.join(tmp, "mise-dot"));
+check("flags _.source under [env] in .mise.toml (with CRLF and comments)", miseDot.status === 1 && /\.mise\.toml: mise \[env\] _\.source/.test(miseDot.stdout));
+const miseConfig = JSON.parse(run(path.join(tmp, "mise-config"), ["--json"]).stdout);
+check("flags _.file under [env] in .config/mise.toml via --json", miseConfig.length === 1 && miseConfig[0].file === path.join(".config", "mise.toml") && miseConfig[0].rule.includes("_.file"));
+const miseEnvTable = JSON.parse(run(path.join(tmp, "mise-env-table"), ["--json"]).stdout);
+check("flags [env._] source/file and [[env._.file]] in mise.toml", miseEnvTable.length === 3);
+check("does not flag mise.toml containing only [tools]", run(path.join(tmp, "mise-tools-only")).status === 0);
+check("ignores commented-out mise hooks, safe [env] keys and non-[env] sections", run(path.join(tmp, "mise-safe")).status === 0);
+check("ignores [hooks] and _.source inside multiline TOML strings", run(path.join(tmp, "mise-multiline")).status === 0);
+check("handles long malformed key-like line in mise.toml without hanging or false positive", run(path.join(tmp, "mise-redos")).status === 0);
+check("ignores a lookalike mise.toml.example file name", run(path.join(tmp, "mise-lookalike")).status === 0);
 
 fs.rmSync(tmp, { recursive: true, force: true });
 process.exit(ok ? 0 : 1);

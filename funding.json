@@ -5,7 +5,7 @@
     "type": "group",
     "role": "owner",
     "name": "CryptoStrapon",
-    "email": "cryptostrapon@proton.me",
+    "email": "cryptostrapon@pm.me",
     "description": "CryptoStrapon is a small team that investigates real crypto scams and turns them into free, open tools and plain-language guides. We maintain npm-install-audit, an open source pre-install checker for unfamiliar JavaScript projects, plus an open scam quiz and glossary.",
     "webpageUrl": {
       "url": "https://github.com/cryptostrapon"
